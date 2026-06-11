@@ -1,0 +1,118 @@
+stages:
+  - lint
+  - format
+  - type_check
+  - security
+  - test
+  - coverage
+  - build
+  - deploy
+
+variables:
+  PYTHON_VERSION: "3.12"
+
+# ── LINT ────────────────────────────────────────
+lint:
+  stage: lint
+  image: python:3.12-slim
+  before_script:
+    - pip install flake8 ruff pylint --quiet
+  script:
+    - flake8 app.py --max-line-length=120 --ignore=E501,W503
+    - ruff check app.py
+    - pylint app.py --disable=all --enable=E --fail-under=0 || true
+  allow_failure: true
+
+# ── FORMAT ──────────────────────────────────────
+format:
+  stage: format
+  image: python:3.12-slim
+  before_script:
+    - pip install black pyupgrade --quiet
+  script:
+    - black --check app.py
+    - pyupgrade --py312-plus app.py || true
+  allow_failure: true
+
+# ── TYPE CHECK ──────────────────────────────────
+type_check:
+  stage: type_check
+  image: python:3.12-slim
+  before_script:
+    - pip install mypy --quiet
+  script:
+    - mypy app.py --ignore-missing-imports
+  allow_failure: true
+
+# ── SECURITY ────────────────────────────────────
+security:
+  stage: security
+  image: python:3.12-slim
+  before_script:
+    - pip install bandit pip-audit semgrep --quiet
+  script:
+    - bandit -r app.py -ll
+    - pip-audit --requirement requirements.txt || true
+    - semgrep --config=auto app.py || true
+  allow_failure: true
+
+# ── DEAD CODE ───────────────────────────────────
+dead_code:
+  stage: lint
+  image: python:3.12-slim
+  before_script:
+    - pip install vulture --quiet
+  script:
+    - vulture app.py --min-confidence 80 || true
+  allow_failure: true
+
+# ── TEST ────────────────────────────────────────
+test:
+  stage: test
+  image: python:3.12-slim
+  before_script:
+    - pip install -r requirements.txt pytest --quiet
+  script:
+    - pytest tests/ -v --tb=short
+  artifacts:
+    reports:
+      junit: test-results.xml
+    when: always
+
+# ── COVERAGE ────────────────────────────────────
+coverage:
+  stage: coverage
+  image: python:3.12-slim
+  before_script:
+    - pip install -r requirements.txt pytest pytest-cov --quiet
+  script:
+    - pytest tests/ --cov=app --cov-report=term --cov-report=xml --cov-fail-under=50 || true
+  artifacts:
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage.xml
+  allow_failure: true
+
+# ── BUILD ───────────────────────────────────────
+build:
+  stage: build
+  image: docker:24
+  services:
+    - docker:24-dind
+  script:
+    - docker build -t study-buddy:$CI_COMMIT_SHORT_SHA .
+    - docker tag study-buddy:$CI_COMMIT_SHORT_SHA study-buddy:latest
+  only:
+    - main
+
+# ── DEPLOY (manual) ─────────────────────────────
+deploy:
+  stage: deploy
+  image: python:3.12-slim
+  script:
+    - pip install -r requirements.txt --quiet
+    - echo "Deploy manually with: python -m streamlit run app.py"
+  when: manual
+  only:
+    - main
